@@ -1,0 +1,19 @@
+# CLI Choice Contract
+
+Check that subcommands sharing an enumerated option agree on valid input and clearly reject typos. A nonzero exit without the option name in its output doesn't count as validation.
+
+Give the tool a trusted JSON spec with executable argument arrays:
+
+```json
+{
+  "commands": {
+    "view": ["my-cli", "view", "--demo"],
+    "export": ["my-cli", "export", "--dry-run"]
+  },
+  "flag": "--theme",
+  "accept": ["dark", "light"],
+  "reject": ["ligth"]
+}
+```
+
+Run `python cli_choice_contract.py choices.json` (0 pass, 1 mismatch, 2 input or execution error) or `python -m unittest -v`. Each case appends the option and value as separate arguments without a shell. Use only trusted commands in an isolated working directory with fixtures or no-write options: the checker launches them normally and does not sandbox them. It checks the exit status and diagnostic, not the rendered theme or whether work happened before rejection.
