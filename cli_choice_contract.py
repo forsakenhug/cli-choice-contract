@@ -30,6 +30,30 @@ def violations(spec, run):
                     yield f"{name} {value!r}: rejection lacked a {flag} diagnostic"
 
 
+def output_violations(spec, run):
+    cases = spec["output_cases"]
+    if not isinstance(cases, dict) or not cases:
+        raise ValueError("output_cases must be a nonempty object")
+    for name, case in cases.items():
+        if not isinstance(case, dict) or set(case) - {"argv", "exit", "stdout", "stderr"}:
+            raise ValueError(f"{name}: expected argv, exit, stdout or stderr fields")
+        argv = case.get("argv")
+        streams = [stream for stream in ("stdout", "stderr") if stream in case]
+        exit_code = case.get("exit", 0)
+        if (not isinstance(argv, list) or not argv or not argv[0]
+                or not all(isinstance(arg, str) for arg in argv)
+                or not streams or any(not isinstance(case[s], str) for s in streams)
+                or type(exit_code) is not int or not 0 <= exit_code <= 255):
+            raise ValueError(f"{name}: invalid argv, exit code, or stream expectation")
+        result = run(argv)
+        if result.returncode != exit_code:
+            yield f"{name}: exit {result.returncode}, expected {exit_code}"
+        for stream in streams:
+            actual, expected = getattr(result, stream), case[stream]
+            if actual != expected:
+                yield f"{name}: {stream} differs (expected {len(expected)} characters, got {len(actual)})"
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("spec", type=Path, help="trusted JSON containing exact executable argv arrays")
@@ -39,8 +63,9 @@ def main():
         def run(argv):
             return subprocess.run(argv, text=True, encoding="utf-8", errors="replace",
                                   capture_output=True, stdin=subprocess.DEVNULL, timeout=10)
-        failures = list(violations(spec, run))
-        print("\n".join(failures) if failures else "Choice contract passed.")
+        check = output_violations if 'output_cases' in spec else violations
+        failures = list(check(spec, run))
+        print("\n".join(failures) if failures else "Contract passed." if check is output_violations else "Choice contract passed.")
         return int(bool(failures))
     except (OSError, ValueError, TypeError, KeyError, AttributeError, subprocess.TimeoutExpired) as error:
         parser.exit(2, f"error: {error}\n")
