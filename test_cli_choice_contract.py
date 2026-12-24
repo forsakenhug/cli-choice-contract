@@ -1,4 +1,5 @@
 import subprocess
+import sys
 import unittest
 from cli_choice_contract import output_violations, violations
 
@@ -60,6 +61,37 @@ class TestChoiceContract(unittest.TestCase):
         for patch in ({"exit": True}, {"argv": "dummy"}, {"stdout": False}):
             with self.assertRaises(ValueError):
                 list(output_violations({"output_cases": {"bad": {**case, **patch}}}, lambda a: None))
+
+    def test_help_catches_argument_declared_after_first_parse(self):
+        source = """import argparse
+p = argparse.ArgumentParser()
+p.add_argument('--model', required=True)
+p.add_argument('--ckpt-cache')
+{early}
+p.add_argument('-c', '--ckpt')
+p.parse_args()
+"""
+        def run(argv):
+            return subprocess.run(argv, text=True, capture_output=True, timeout=5)
+        broken = [sys.executable, "-c", source.format(early="p.parse_known_args()")]
+        good = [sys.executable, "-c", source.format(early="")]
+        self.assertEqual(run([*broken, "--model", "sample", "-c", "sample.ckpt"]).returncode, 0)
+        def check(cmd):
+            return list(output_violations({"output_cases": {"help": {
+                "argv": [*cmd, "--help"], "stdout_options": ["-c", "--ckpt"]
+            }}}, run))
+        self.assertEqual(check(broken), ["help: help does not list -c, --ckpt"])
+        self.assertEqual(check(good), [])
+
+    def test_help_ignores_usage_similar_options_and_prose(self):
+        spec = {"output_cases": {"help": {"argv": ["dummy", "--help"], "stdout_options": ["--ckpt"]}}}
+        text = "usage: dummy [--ckpt FILE]\n  --ckpt-cache FILE  Use --ckpt for export\n"
+        run = lambda a: subprocess.CompletedProcess(a, 0, text, "")
+        self.assertEqual(list(output_violations(spec, run)), ["help: help does not list --ckpt"])
+        for invalid in ([], "--ckpt", ["--ckpt", "--ckpt"], ["checkpoint"]):
+            spec["output_cases"]["help"]["stdout_options"] = invalid
+            with self.assertRaises(ValueError):
+                list(output_violations(spec, run))
 
 
 if __name__ == "__main__":

@@ -2,6 +2,7 @@
 import argparse
 import json
 from pathlib import Path
+import re
 import subprocess
 
 
@@ -29,20 +30,42 @@ def violations(spec, run):
                 elif result.returncode < 0 or flag not in result.stdout + result.stderr:
                     yield f"{name} {value!r}: rejection lacked a {flag} diagnostic"
 
+OPTION = re.compile(r"-{1,2}[A-Za-z0-9][A-Za-z0-9_-]*\Z")
+
+
+def listed_options(help_text):
+    """Read option declarations, not usage examples or explanatory prose."""
+    options = set()
+    for line in help_text.splitlines():
+        declaration = re.split(r"[ \t]{2,}|\t", line.lstrip(), maxsplit=1)[0]
+        if not declaration.startswith("-"):
+            continue
+        for alias in declaration.split(","):
+            name = re.split(r"[= \t]", alias.strip(), maxsplit=1)[0]
+            if OPTION.fullmatch(name):
+                options.add(name)
+    return options
+
 
 def output_violations(spec, run):
     cases = spec["output_cases"]
     if not isinstance(cases, dict) or not cases:
         raise ValueError("output_cases must be a nonempty object")
     for name, case in cases.items():
-        if not isinstance(case, dict) or set(case) - {"argv", "exit", "stdout", "stderr"}:
-            raise ValueError(f"{name}: expected argv, exit, stdout or stderr fields")
+        if not isinstance(case, dict) or set(case) - {"argv", "exit", "stdout", "stderr", "stdout_options"}:
+            raise ValueError(f"{name}: unexpected output case fields")
         argv = case.get("argv")
         streams = [stream for stream in ("stdout", "stderr") if stream in case]
         exit_code = case.get("exit", 0)
+        options = case.get("stdout_options", [])
+        if "stdout_options" in case and (
+                not isinstance(options, list) or not options
+                or any(not isinstance(option, str) or not OPTION.fullmatch(option) for option in options)
+                or len(set(options)) != len(options)):
+            raise ValueError(f"{name}: expected unique option names in stdout_options")
         if (not isinstance(argv, list) or not argv or not argv[0]
                 or not all(isinstance(arg, str) for arg in argv)
-                or not streams or any(not isinstance(case[s], str) for s in streams)
+                or not (streams or options) or any(not isinstance(case[s], str) for s in streams)
                 or type(exit_code) is not int or not 0 <= exit_code <= 255):
             raise ValueError(f"{name}: invalid argv, exit code, or stream expectation")
         result = run(argv)
@@ -52,6 +75,12 @@ def output_violations(spec, run):
             actual, expected = getattr(result, stream), case[stream]
             if actual != expected:
                 yield f"{name}: {stream} differs (expected {len(expected)} characters, got {len(actual)})"
+
+        if options:
+            listed = listed_options(result.stdout)
+            missing = [option for option in options if option not in listed]
+            if missing:
+                yield f"{name}: help does not list {', '.join(missing)}"
 
 
 def main():

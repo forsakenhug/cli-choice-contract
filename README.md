@@ -32,3 +32,19 @@ An alternative spec checks the output of exact, trusted commands:
 ```
 
 Run with the same command. The exit expectation defaults to 0. Omit a stream if it should not be checked; an empty string requires complete silence, including no whitespace. Captures are UTF-8 text with line endings normalized by Python. The check reports channel and length without echoing captured content. Use a disposable fixture if the command normally changes a file.
+
+## Check that help actually lists a supported option
+
+Use `stdout_options` inside an output case to check declarations without
+snapshotting the whole help page:
+
+```json
+{"output_cases":{"export-help":{"argv":["my-cli","export","--help"],"stdout_options":["-c","--ckpt"]}}}
+```
+
+This supports conventional plain-text option rows such as
+`-c FILE, --ckpt FILE  Checkpoint to load`. Similar names, usage strings and
+prose mentions are not declarations. It does not parse every help layout or
+prove that a listed option works. The regression test models a two-stage
+argparse setup that accepts the flag but exits on help before registering it;
+it runs no ONNX or QAT code.
