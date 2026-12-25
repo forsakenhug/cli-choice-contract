@@ -6,6 +6,12 @@ import re
 import subprocess
 
 
+def stream_text(raw):
+    if isinstance(raw, bytes):
+        raw = raw.decode("utf-8", errors="replace")
+    return raw.replace("\r\n", "\n").replace("\r", "\n")
+
+
 def violations(spec, run):
     flag = spec["flag"]
     allowed = spec["accept"]
@@ -27,7 +33,7 @@ def violations(spec, run):
             elif value in rejected:
                 if result.returncode == 0:
                     yield f"{name} {value!r}: invalid value was accepted"
-                elif result.returncode < 0 or flag not in result.stdout + result.stderr:
+                elif result.returncode < 0 or flag not in stream_text(result.stdout) + stream_text(result.stderr):
                     yield f"{name} {value!r}: rejection lacked a {flag} diagnostic"
 
 OPTION = re.compile(r"-{1,2}[A-Za-z0-9][A-Za-z0-9_-]*\Z")
@@ -52,12 +58,15 @@ def output_violations(spec, run):
     if not isinstance(cases, dict) or not cases:
         raise ValueError("output_cases must be a nonempty object")
     for name, case in cases.items():
-        if not isinstance(case, dict) or set(case) - {"argv", "exit", "stdout", "stderr", "stdout_options"}:
+        if not isinstance(case, dict) or set(case) - {"argv", "exit", "stdout", "stderr", "stdout_options", "stdout_eol"}:
             raise ValueError(f"{name}: unexpected output case fields")
         argv = case.get("argv")
         streams = [stream for stream in ("stdout", "stderr") if stream in case]
         exit_code = case.get("exit", 0)
         options = case.get("stdout_options", [])
+        eol = case.get("stdout_eol")
+        if "stdout_eol" in case and (not isinstance(eol, str) or eol not in ("LF", "CRLF", "CR")):
+            raise ValueError(f"{name}: stdout_eol must be LF, CRLF or CR")
         if "stdout_options" in case and (
                 not isinstance(options, list) or not options
                 or any(not isinstance(option, str) or not OPTION.fullmatch(option) for option in options)
@@ -65,22 +74,32 @@ def output_violations(spec, run):
             raise ValueError(f"{name}: expected unique option names in stdout_options")
         if (not isinstance(argv, list) or not argv or not argv[0]
                 or not all(isinstance(arg, str) for arg in argv)
-                or not (streams or options) or any(not isinstance(case[s], str) for s in streams)
+                or not (streams or options or eol) or any(not isinstance(case[s], str) for s in streams)
                 or type(exit_code) is not int or not 0 <= exit_code <= 255):
             raise ValueError(f"{name}: invalid argv, exit code, or stream expectation")
         result = run(argv)
         if result.returncode != exit_code:
             yield f"{name}: exit {result.returncode}, expected {exit_code}"
         for stream in streams:
-            actual, expected = getattr(result, stream), case[stream]
+            actual, expected = stream_text(getattr(result, stream)), case[stream]
             if actual != expected:
                 yield f"{name}: {stream} differs (expected {len(expected)} characters, got {len(actual)})"
 
         if options:
-            listed = listed_options(result.stdout)
+            listed = listed_options(stream_text(result.stdout))
             missing = [option for option in options if option not in listed]
             if missing:
                 yield f"{name}: help does not list {', '.join(missing)}"
+
+
+        if eol:
+            raw = result.stdout
+            if not isinstance(raw, bytes):
+                raise ValueError(f"{name}: raw stdout bytes required for stdout_eol")
+            endings = {b"\r\n": "CRLF", b"\r": "CR", b"\n": "LF"}
+            observed = {endings[token] for token in re.findall(rb"\r\n|\r|\n", raw)}
+            if observed != {eol}:
+                yield f"{name}: stdout expected only {eol}; observed {', '.join(sorted(observed)) or 'no line endings'}"
 
 
 def main():
@@ -90,8 +109,7 @@ def main():
     try:
         spec = json.loads(args.spec.read_text(encoding="utf-8"))
         def run(argv):
-            return subprocess.run(argv, text=True, encoding="utf-8", errors="replace",
-                                  capture_output=True, stdin=subprocess.DEVNULL, timeout=10)
+            return subprocess.run(argv, capture_output=True, stdin=subprocess.DEVNULL, timeout=10)
         check = output_violations if 'output_cases' in spec else violations
         failures = list(check(spec, run))
         print("\n".join(failures) if failures else "Contract passed." if check is output_violations else "Choice contract passed.")

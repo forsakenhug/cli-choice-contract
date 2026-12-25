@@ -94,5 +94,34 @@ p.parse_args()
                 list(output_violations(spec, run))
 
 
+    def test_stdout_eol_distinguishes_lf_crlf_cr_and_mixed(self):
+        for wanted, output, good in [
+            ("LF", b"a\nb\n", True),
+            ("CRLF", b"a\r\nb\r\n", True),
+            ("CR", b"a\rb\r", True),
+            ("LF", b"a\r\nb\r\n", False),
+            ("CRLF", b"a\r\nb\n", False),
+            ("CR", b"a\r\nb\r", False),
+            ("LF", b"", False),
+        ]:
+            with self.subTest(wanted=wanted, output=output):
+                fixture = {"output_cases": {"format": {
+                    "argv": ["dummy"], "stdout_eol": wanted
+                }}}
+                run = lambda argv: subprocess.CompletedProcess(argv, 0, output, b"")
+                self.assertEqual(not list(output_violations(fixture, run)), good)
+
+    def test_raw_and_normalized_contracts_can_be_combined(self):
+        fixture = {"output_cases": {"format": {
+            "argv": ["dummy"], "stdout": "ok\n", "stdout_eol": "CRLF"
+        }}}
+        self.assertEqual(list(output_violations(fixture, lambda a:
+            subprocess.CompletedProcess(a, 0, b"ok\r\n", b""))), [])
+        for invalid in (None, "mixed", True):
+            fixture["output_cases"]["format"]["stdout_eol"] = invalid
+            with self.assertRaises(ValueError):
+                list(output_violations(fixture, lambda _: None))
+
+
 if __name__ == "__main__":
     unittest.main()

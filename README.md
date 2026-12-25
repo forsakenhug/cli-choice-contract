@@ -48,3 +48,30 @@ prose mentions are not declarations. It does not parse every help layout or
 prove that a listed option works. The regression test models a two-stage
 argparse setup that accepts the flag but exits on help before registering it;
 it runs no ONNX or QAT code.
+
+## Check the actual newline bytes emitted by a formatter
+
+Use `stdout_eol` with `LF`, `CRLF` or `CR`. The command must emit at least one
+line ending, and every ending must match; mixed output fails. Other `stdout`
+expectations in the same case still compare normalized text as before.
+
+```json
+{
+  "output_cases": {
+    "format-lf": {
+      "argv": ["bicep", "format", "--newline-kind", "LF", "--stdout", "sample.bicep"],
+      "stdout_eol": "LF"
+    },
+    "format-crlf": {
+      "argv": ["bicep", "format", "--newline-kind", "CRLF", "--stdout", "sample.bicep"],
+      "stdout_eol": "CRLF"
+    }
+  }
+}
+```
+
+Point the commands at a trusted Bicep binary and a local fixture with at least
+two lines. The official Windows Bicep 0.43.8 rejects the retired `--newline`
+flag from [tamp-bicep #19](https://github.com/tamp-build/tamp-bicep/issues/19);
+the replacement produces the requested bytes with `--stdout`. This checks
+the formatter output, not that the wrapper emits the corrected argument.
